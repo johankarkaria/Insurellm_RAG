@@ -15,4 +15,4 @@ knowledge-base/
 .env
 main.py
 .python-version
-
+vector_db/
