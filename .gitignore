@@ -16,3 +16,4 @@ knowledge-base/
 main.py
 .python-version
 vector_db/
+preprocessed_db/
