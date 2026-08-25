@@ -8,8 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
-uv.lock
-requirements.txt
+
+
 pyproject.toml
 knowledge-base/
 .env
