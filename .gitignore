@@ -17,3 +17,4 @@ main.py
 .python-version
 vector_db/
 preprocessed_db/
+.DS_Store
