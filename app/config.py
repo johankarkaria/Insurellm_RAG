@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     chunk_overlap: int = 150
     top_k: int = 5
     max_retries: int = 2
+    
+    chunk_tokens: int = 500
+    overlap_tokens: int = 80
+    small_tokens: int = 60
 
     # services (used later)
     opensearch_url: str = "http://localhost:9200"

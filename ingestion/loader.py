@@ -15,7 +15,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-DOCLING = {".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".md", ".html", ".htm",
+DOCLING = {".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".html", ".htm",
            ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
 options = PdfPipelineOptions(do_ocr=True, do_table_structure=True)
@@ -43,31 +43,59 @@ def parse(path: Path) -> str:
     return text.strip()
 
 
-def check_url(url: str) -> None:
-    """Block non-web and internal addresses."""
-    parts = urlparse(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+def resolve_safe(url: httpx.URL) -> str:
+    """Validate the URL and return one public IP for it."""
+    if url.scheme not in ("http", "https") or not url.host:
         raise ValueError("Invalid URL")
-    for info in socket.getaddrinfo(parts.hostname, None):
-        if not ipaddress.ip_address(info[4][0]).is_global:
-            raise ValueError("Internal address blocked")
+    if url.port not in (None, 80, 443):
+        raise ValueError("Port not allowed")
+    if url.userinfo:
+        raise ValueError("Credentials in URL not allowed")
 
+    host = url.raw_host.decode("ascii")
+    addresses = [info[4][0] for info in socket.getaddrinfo(host, None)]
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            raise ValueError("Internal address blocked")
+    return addresses[0]
 
 def download(url: str) -> tuple[bytes, str]:
-    for _ in range(5):                          # check every redirect
-        check_url(url)
-        with httpx.stream("GET", url, timeout=20) as response:
-            if response.is_redirect:
-                url = urljoin(url, response.headers["location"])
-                continue
-            response.raise_for_status()
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body.extend(chunk)
-                if len(body) > settings.max_file_mb * 1024 * 1024:
-                    raise ValueError("Download too large")
-            return bytes(body), response.headers.get("content-type", "")
+    limit = settings.max_file_mb * 1024 * 1024
+    deadline = time.monotonic() + 60
+
+    for _ in range(5):                                  
+        target = httpx.URL(url)
+        ip = resolve_safe(target)
+
+        with httpx.Client(timeout=20, trust_env=False) as client:   
+            request = client.build_request(
+                "GET",
+                target.copy_with(host=ip),              
+                headers={"Host": target.netloc.decode("ascii")},
+                extensions={"sni_hostname": target.raw_host.decode("ascii")},
+            )
+            response = client.send(request, stream=True)
+            try:
+                if response.is_redirect:
+                    url = urljoin(url, response.headers["location"])
+                    continue
+                response.raise_for_status()
+
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > limit:
+                        raise ValueError("Download too large")
+                    if time.monotonic() > deadline:
+                        raise ValueError("Download too slow")
+                return bytes(body), response.headers.get("content-type", "")
+            finally:
+                response.close()
+
     raise ValueError("Too many redirects")
+
 
 
 def parse_url(url: str) -> str:
@@ -88,7 +116,7 @@ def load_documents() -> tuple[list[dict], list[dict]]:
     if not root.is_dir():
         raise FileNotFoundError(f"Knowledge base not found: {root}")
 
-    jobs = []                                   # (source, type, function, input)
+    jobs = []                                   
     for file in sorted(root.rglob("*")):
         if file.is_file() and not file.name.startswith("."):
             relative = file.relative_to(root)
@@ -112,3 +140,7 @@ if __name__ == "__main__":
     print(f"Loaded {len(docs)}, failed {len(failed)}")
     for item in failed:
         print(f"  {item['source']}: {item['error']}")
+
+
+
+
